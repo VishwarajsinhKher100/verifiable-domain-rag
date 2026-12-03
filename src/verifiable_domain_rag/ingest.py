@@ -46,6 +46,58 @@ def _is_table_line(line: str) -> bool:
     )
 
 
+def _normalized_line(line: str) -> str:
+    return " ".join(line.split())
+
+
+def _remove_repeating_page_margins(page_texts: list[str]) -> list[str]:
+    page_lines = [text.splitlines() for text in page_texts]
+    edge_line_counts: dict[tuple[str, int, str], int] = {}
+    edge_positions: list[dict[int, set[tuple[str, int, str]]]] = []
+
+    for lines in page_lines:
+        nonempty_indexes = [index for index, line in enumerate(lines) if line.strip()]
+        positions: dict[int, set[tuple[str, int, str]]] = {}
+        for side, indexes in (
+            ("top", nonempty_indexes[:2]),
+            ("bottom", nonempty_indexes[-2:]),
+        ):
+            for offset, index in enumerate(indexes):
+                normalized = _normalized_line(lines[index])
+                if normalized:
+                    positions.setdefault(index, set()).add(
+                        (side, offset, normalized)
+                    )
+
+        edge_positions.append(positions)
+        edge_lines = {key for keys in positions.values() for key in keys}
+        for key in edge_lines:
+            edge_line_counts[key] = edge_line_counts.get(key, 0) + 1
+
+    repeated_edge_lines = {
+        key for key, count in edge_line_counts.items() if count > 1
+    }
+    cleaned_pages: list[str] = []
+    for lines, positions in zip(page_lines, edge_positions):
+        cleaned_lines = [
+            line
+            for index, line in enumerate(lines)
+            if not (
+                index in positions
+                and (
+                    positions[index] & repeated_edge_lines
+                    or re.fullmatch(
+                        r"(?:page\s+)?\d+\s*(?:/|of)\s*\d+",
+                        _normalized_line(line),
+                        flags=re.IGNORECASE,
+                    )
+                )
+            )
+        ]
+        cleaned_pages.append("\n".join(cleaned_lines))
+    return cleaned_pages
+
+
 def _blocks_for_page(source_file: Path, page_num: int, text: str) -> Iterator[Block]:
     doc_id = _doc_id(source_file)
     section_heading: str | None = None
@@ -109,9 +161,10 @@ def _blocks_for_page(source_file: Path, page_num: int, text: str) -> Iterator[Bl
 
 def extract_pdf(source_file: Path) -> list[Block]:
     reader = PdfReader(source_file)
+    page_texts = [page.extract_text() or "" for page in reader.pages]
+    page_texts = _remove_repeating_page_margins(page_texts)
     blocks: list[Block] = []
-    for page_num, page in enumerate(reader.pages, start=1):
-        text = page.extract_text() or ""
+    for page_num, text in enumerate(page_texts, start=1):
         blocks.extend(_blocks_for_page(source_file, page_num, text))
     return blocks
 
@@ -187,3 +240,16 @@ def ingest_documents(
         for block in blocks:
             handle.write(json.dumps(block, ensure_ascii=False) + "\n")
     return blocks
+
+
+def main(
+    input_dir: str | Path = "data/raw_docs",
+    output_file: str | Path = "data/parsed/blocks.jsonl",
+) -> list[Block]:
+    blocks = ingest_documents(input_dir, output_file)
+    print(f"Ingested {len(blocks)} blocks")
+    return blocks
+
+
+if __name__ == "__main__":
+    main()
