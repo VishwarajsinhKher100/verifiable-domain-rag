@@ -65,18 +65,14 @@ def _remove_repeating_page_margins(page_texts: list[str]) -> list[str]:
             for offset, index in enumerate(indexes):
                 normalized = _normalized_line(lines[index])
                 if normalized:
-                    positions.setdefault(index, set()).add(
-                        (side, offset, normalized)
-                    )
+                    positions.setdefault(index, set()).add((side, offset, normalized))
 
         edge_positions.append(positions)
         edge_lines = {key for keys in positions.values() for key in keys}
         for key in edge_lines:
             edge_line_counts[key] = edge_line_counts.get(key, 0) + 1
 
-    repeated_edge_lines = {
-        key for key, count in edge_line_counts.items() if count > 1
-    }
+    repeated_edge_lines = {key for key, count in edge_line_counts.items() if count > 1}
     cleaned_pages: list[str] = []
     for lines, positions in zip(page_lines, edge_positions):
         cleaned_lines = [
@@ -102,6 +98,7 @@ def _blocks_for_page(source_file: Path, page_num: int, text: str) -> Iterator[Bl
     doc_id = _doc_id(source_file)
     section_heading: str | None = None
     paragraph_lines: list[str] = []
+    table_lines: list[str] = []
 
     def flush_paragraph() -> Iterator[Block]:
         nonlocal paragraph_lines
@@ -116,14 +113,31 @@ def _blocks_for_page(source_file: Path, page_num: int, text: str) -> Iterator[Bl
             }
             paragraph_lines = []
 
+    def flush_table() -> Iterator[Block]:
+        nonlocal table_lines
+        if table_lines:
+            yield {
+                "doc_id": doc_id,
+                "source_file": source_file.name,
+                "page_num": page_num,
+                "section_heading": section_heading or "",
+                "block_type": "table",
+                "text": "\n".join(table_lines),
+            }
+            table_lines = []
+
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
             yield from flush_paragraph()
             continue
 
-        if _is_heading(line):
+        if _is_table_line(line):
             yield from flush_paragraph()
+            table_lines.append(line)
+        elif _is_heading(line):
+            yield from flush_paragraph()
+            yield from flush_table()
             section_heading = line
             yield {
                 "doc_id": doc_id,
@@ -133,18 +147,9 @@ def _blocks_for_page(source_file: Path, page_num: int, text: str) -> Iterator[Bl
                 "block_type": "heading",
                 "text": line,
             }
-        elif _is_table_line(line):
-            yield from flush_paragraph()
-            yield {
-                "doc_id": doc_id,
-                "source_file": source_file.name,
-                "page_num": page_num,
-                "section_heading": section_heading or "",
-                "block_type": "table",
-                "text": line,
-            }
         elif _is_list_item(line):
             yield from flush_paragraph()
+            yield from flush_table()
             yield {
                 "doc_id": doc_id,
                 "source_file": source_file.name,
@@ -154,9 +159,11 @@ def _blocks_for_page(source_file: Path, page_num: int, text: str) -> Iterator[Bl
                 "text": line,
             }
         else:
+            yield from flush_table()
             paragraph_lines.append(line)
 
     yield from flush_paragraph()
+    yield from flush_table()
 
 
 def extract_pdf(source_file: Path) -> list[Block]:

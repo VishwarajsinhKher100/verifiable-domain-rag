@@ -9,5 +9,5 @@ wheels/
 # Virtual environments
 .venv
 
-# Parsed files
-parsed/blocks.jsonl
+# Pytest cache
+.pytest_cache/

@@ -51,7 +51,7 @@ Example:
 {"doc_id":"employee_handbook","source_file":"employee_handbook.pdf","page_num":1,"section_heading":"Employee Handbook","block_type":"heading","text":"Employee Handbook"}
 ```
 
-PDF pages are extracted and classified separately. Repeated text detected at matching positions in the outer two non-empty lines is removed, as are recognizable page counters such as `2 / 9` at page margins. Headings, paragraphs, table-like lines, and list items are classified using text patterns, so the resulting block type is heuristic.
+PDF pages are extracted and classified separately. Repeated text detected at matching positions in the outer two non-empty lines is removed, as are recognizable page counters such as `2 / 9` at page margins. Headings, paragraphs, table-like lines, and list items are classified using text patterns, so the resulting block type is heuristic. Consecutive delimited or column-aligned table rows are kept together in a single page-local block, including their column header, rather than split into separate row blocks.
 
 Each non-empty CSV is represented as one `table` block containing the column names and all rows.
 
