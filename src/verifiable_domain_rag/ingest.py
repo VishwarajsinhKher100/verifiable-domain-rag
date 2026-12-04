@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import tiktoken
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 Block = dict[str, Any]
@@ -18,7 +20,7 @@ Chunk = dict[str, Any]
 MAX_ATOMIC_TABLE_ROWS = 25
 TABLE_SPLIT_ROWS = 20
 
-# Chunking & overlap budgets (approximate tokens; uses tiktoken if installed, else fallback)
+# Chunking & overlap budgets (measured in cl100k_base tokens)
 MIN_CHUNK_TOKENS = 300
 TARGET_CHUNK_TOKENS = 480
 MAX_CHUNK_TOKENS = 600
@@ -26,20 +28,18 @@ MIN_OVERLAP_TOKENS = 50
 TARGET_OVERLAP_TOKENS = 80
 MAX_OVERLAP_TOKENS = 100
 
-try:
-    import tiktoken
+_ENCODING = tiktoken.get_encoding("cl100k_base")
 
-    _ENCODING = tiktoken.get_encoding("cl100k_base")
+_TEXT_SPLITTER = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+    encoding_name="cl100k_base",
+    chunk_size=TARGET_CHUNK_TOKENS,
+    chunk_overlap=TARGET_OVERLAP_TOKENS,
+    separators=["\n\n", "\n", ". ", " ", ""],
+)
 
-    def count_tokens(text: str) -> int:
-        return len(_ENCODING.encode(text))
 
-except ImportError:
-    _ENCODING = None
-
-    def count_tokens(text: str) -> int:
-        units = re.findall(r"\w+|[^\w\s]", text)
-        return max(1, int(round(len(units) * 1.25))) if units else 0
+def count_tokens(text: str) -> int:
+    return len(_ENCODING.encode(text))
 
 
 def _doc_id(source_file: Path) -> str:
@@ -403,45 +403,13 @@ def _split_oversized_text(text: str, max_tokens: int) -> list[str]:
     if count_tokens(text) <= max_tokens:
         return [text]
 
-    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
-    segments: list[str] = []
-    current: list[str] = []
-    current_tokens = 0
-
-    for part in parts:
-        part = part.strip()
-        if not part:
-            continue
-        p_tokens = count_tokens(part)
-        if p_tokens > max_tokens:
-            if current:
-                segments.append(" ".join(current))
-                current, current_tokens = [], 0
-            words = part.split()
-            word_buf: list[str] = []
-            buf_tokens = 0
-            for word in words:
-                wt = count_tokens(word)
-                if word_buf and buf_tokens + wt > max_tokens:
-                    segments.append(" ".join(word_buf))
-                    word_buf, buf_tokens = [word], wt
-                else:
-                    word_buf.append(word)
-                    buf_tokens += wt
-            if word_buf:
-                segments.append(" ".join(word_buf))
-            continue
-
-        if current and current_tokens + p_tokens > max_tokens:
-            segments.append(" ".join(current))
-            current, current_tokens = [part], p_tokens
-        else:
-            current.append(part)
-            current_tokens += p_tokens
-
-    if current:
-        segments.append(" ".join(current))
-    return segments
+    splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+        encoding_name="cl100k_base",
+        chunk_size=max_tokens,
+        chunk_overlap=min(TARGET_OVERLAP_TOKENS, max(0, max_tokens // 5)),
+        separators=["\n\n", "\n", ". ", " ", ""],
+    )
+    return [seg.strip() for seg in splitter.split_text(text) if seg.strip()]
 
 
 def chunk_document_blocks(blocks: list[Block]) -> list[Chunk]:
