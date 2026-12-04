@@ -18,18 +18,28 @@ uv sync
 Place `.pdf` and `.csv` source files in `data/raw_docs/`, then run:
 
 ```powershell
-uv run python -m verifiable_domain_rag.ingest
+uv run verifiable-domain-rag
 ```
 
-The command processes supported files in sorted filename order and writes one JSON object per line to `data/parsed/blocks.jsonl`. The output file is overwritten each time. By default, the command reads `data/raw_docs/` and writes `data/parsed/blocks.jsonl`.
+The command processes supported files in sorted filename order, writes normalized blocks to `data/parsed/blocks.jsonl`, and chunks them to `data/parsed/chunks.jsonl`. Both files are overwritten each run. The defaults can be changed through the Python `main` function's `input_dir`, `blocks_output_file`, and `chunks_output_file` arguments.
 
 The ingestion functions can also be called directly:
 
 ```python
-from verifiable_domain_rag.ingest import extract_document, ingest_documents
+from verifiable_domain_rag.ingest import (
+    chunk_blocks_file,
+    chunk_document_blocks,
+    extract_document,
+    ingest_documents,
+)
 
 blocks = extract_document("data/raw_docs/employee_handbook.pdf")
+document_chunks = chunk_document_blocks(blocks)
 all_blocks = ingest_documents("data/raw_docs", "data/parsed/blocks.jsonl")
+saved_chunks = chunk_blocks_file(
+    "data/parsed/blocks.jsonl",
+    "data/parsed/chunks.jsonl",
+)
 ```
 
 ## Extracted block format
@@ -51,16 +61,24 @@ Example:
 {"doc_id":"employee_handbook","source_file":"employee_handbook.pdf","page_num":1,"section_heading":"Employee Handbook","block_type":"heading","text":"Employee Handbook"}
 ```
 
-PDF pages are extracted and classified separately. Repeated text detected at matching positions in the outer two non-empty lines is removed, as are recognizable page counters such as `2 / 9` at page margins. Headings, paragraphs, table-like lines, and list items are classified using text patterns, so the resulting block type is heuristic. Consecutive delimited or column-aligned table rows are kept together in a single page-local block, including their column header, rather than split into separate row blocks.
+PDF pages are extracted and classified separately. Repeated text detected at matching positions in the outer two non-empty lines is removed, as are recognizable page counters such as `2 / 9` at page margins. Headings, paragraphs, table-like lines, and list items are classified using text patterns, so the resulting block type is heuristic. PDF tables of up to 25 extracted rows are kept as a single block; larger detected PDF tables are split into blocks of 20 data rows, repeating the first row as the header.
 
 Each non-empty CSV is represented as one `table` block containing the column names and all rows.
+
+## Chunk output
+
+Chunks target approximately 480 tokens, with a 300-token minimum and a 600-token maximum. The approximate 80-token overlap is taken from the end of the previous chunk within the current section and is bounded to 50–100 tokens when possible. Section headings reset overlap. Large text blocks are split at sentence and line boundaries before falling back to word boundaries. Table blocks remain atomic during chunking; ingestion splits tables by row count first and repeats the header for each split table block.
+
+Each line in `data/parsed/chunks.jsonl` is a JSON object with `chunk_id`, `doc_id`, `source_file`, `page_start`, `page_end`, `section_path`, and `text`. Section paths are built from detected headings. Chunk IDs use the form `<doc_id>_p<page>_c<index>`; indexes are counted per starting page. The default CLI run prints 12 randomly selected chunk previews (or fewer if the output contains fewer chunks) for manual inspection.
+
+Token counts use `tiktoken`'s `cl100k_base` encoding when installed. If it is unavailable, the code uses a word/punctuation estimate instead.
 
 ## Project layout
 
 ```text
 data/
   raw_docs/       Source PDF and CSV documents
-  parsed/         Generated JSONL blocks
+  parsed/         Normalized blocks and generated chunks
 src/
   verifiable_domain_rag/
     ingest.py     PDF/CSV extraction and ingestion functions

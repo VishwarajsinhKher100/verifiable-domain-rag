@@ -8,12 +8,13 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "docling>=2.156.0",
     "pypdf>=5.0.0",
     "pytest>=9.2.0",
 ]
 
 [project.scripts]
-verifiable-domain-rag = "verifiable_domain_rag:main"
+verifiable-domain-rag = "verifiable_domain_rag.ingest:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
