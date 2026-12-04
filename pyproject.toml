@@ -9,8 +9,11 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "docling>=2.156.0",
+    "numpy>=2.5.5",
     "pypdf>=5.0.0",
     "pytest>=9.2.0",
+    "rank-bm25>=0.2.2",
+    "sentence-transformers>=6.3.0",
 ]
 
 [project.scripts]

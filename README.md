@@ -1,6 +1,6 @@
 # Verifiable Domain RAG
 
-A Python project for extracting structured, page-indexed text blocks from PDF and CSV documents. The current pipeline prepares document content as JSON Lines; it does not yet implement retrieval or question answering.
+A Python project for extracting structured, page-indexed text blocks from PDF and CSV documents, building lexical and dense indexes, and retrieving relevant chunks with hybrid search.
 
 ## Requirements
 
@@ -73,6 +73,29 @@ Each line in `data/parsed/chunks.jsonl` is a JSON object with `chunk_id`, `doc_i
 
 Token counts use `tiktoken`'s `cl100k_base` encoding when installed. If it is unavailable, the code uses a word/punctuation estimate instead.
 
+## Build and query the index
+
+Build a BM25 and dense-vector index from `data/parsed/chunks.jsonl`:
+
+```powershell
+uv run python -m verifiable_domain_rag.index
+```
+
+The index is written to `data/index/`. Dense embeddings use the configured Sentence Transformers model, which may need to be downloaded on first use.
+
+Retrieve relevant chunks with reciprocal-rank fusion:
+
+```python
+from verifiable_domain_rag.retrieve import HybridRetriever
+
+retriever = HybridRetriever(index_dir="data/index")
+results = retriever.retrieve("What is the emergency care deductible?")
+for result in results:
+    print(result["chunk_id"], result["section_path"], result["text"])
+```
+
+The retriever combines BM25 and dense search, then optionally reranks candidates with a cross-encoder by passing `use_reranker=True` to `retrieve`.
+
 ## Project layout
 
 ```text
@@ -81,5 +104,7 @@ data/
   parsed/         Normalized blocks and generated chunks
 src/
   verifiable_domain_rag/
-    ingest.py     PDF/CSV extraction and ingestion functions
+    ingest.py     PDF/CSV extraction, chunking, and ingestion functions
+    index.py      BM25 and dense index construction
+    retrieve.py   Hybrid search and optional reranking
 ```
