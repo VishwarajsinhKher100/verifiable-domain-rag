@@ -6,6 +6,7 @@ import re
 import statistics
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from .generate import GroundedGenerator, _extract_text_content
+from .privacy import sanitize_chunk_for_llm
 from .retrieve import HybridRetriever
 
 DEFAULT_K = 5
@@ -22,12 +24,6 @@ DEFAULT_GROUNDEDNESS_THRESHOLD = 0.7
 DEFAULT_LATENCY_THRESHOLD_MS = 10_000.0
 _CITATION_LIKE_RE = re.compile(
     r"\[[^\[\]]*(?:_c\d+|p(?:age)?\.?)[^\[\]]*\]", re.IGNORECASE
-)
-_SENSITIVE_PATTERNS = (
-    re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
-    re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
-    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 )
 _ABSTENTION_MARKERS = (
     "corpus does not provide enough evidence",
@@ -102,14 +98,7 @@ def _looks_like_abstention(answer: str) -> bool:
 def _redact_sensitive_identifiers(
     chunk: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    sanitized = dict(chunk)
-    text = str(sanitized.get("text", ""))
-    redactions = 0
-    for pattern in _SENSITIVE_PATTERNS:
-        text, count = pattern.subn("[REDACTED]", text)
-        redactions += count
-    sanitized["text"] = text
-    return sanitized, redactions
+    return sanitize_chunk_for_llm(chunk)
 
 
 def score_groundedness(
@@ -197,6 +186,9 @@ def evaluate_query(
     candidate_k: int = DEFAULT_CANDIDATE_K,
     groundedness_threshold: float = DEFAULT_GROUNDEDNESS_THRESHOLD,
     latency_threshold_ms: float = DEFAULT_LATENCY_THRESHOLD_MS,
+    search_mode: str = "hybrid",
+    rrf_k: int = 60,
+    use_reranker: bool = False,
 ) -> dict[str, Any]:
     if k < 1 or candidate_k < k:
         raise ValueError("Require candidate_k >= k >= 1")
@@ -205,9 +197,22 @@ def evaluate_query(
     candidates = retriever.retrieve(
         row["question"],
         top_n=max(candidate_k, 20),
+        rrf_k=rrf_k,
         top_m=candidate_k,
         top_k=candidate_k,
+        search_mode=search_mode,
     )
+    if use_reranker and candidates:
+        candidate_scores = [
+            (
+                int(chunk["idx"]),
+                float(chunk.get("score", chunk.get("rrf_score", 0.0))),
+            )
+            for chunk in candidates
+        ]
+        candidates = retriever.rerank(
+            row["question"], candidate_scores, top_k=candidate_k
+        )
     retrieval_ms = (time.perf_counter() - retrieval_started) * 1000
     retrieved = candidates[:k]
     llm_chunks: list[dict[str, Any]] = []
@@ -324,6 +329,9 @@ def evaluate_query(
         "category": row["category"],
         "answerable": row["answerable"],
         "expected_answer": row["expected_answer"],
+        "supporting_doc": row["supporting_doc"],
+        "supporting_page": row["supporting_page"],
+        "gold_chunk_ids": row["gold_chunk_ids"],
         "answer": generated.answer,
         "retrieval": {
             "k": k,
@@ -462,6 +470,10 @@ def write_run(
     groundedness_threshold: float,
     latency_threshold_ms: float,
     model: str,
+    search_mode: str = "hybrid",
+    rrf_k: int = 60,
+    use_reranker: bool = False,
+    category_filter: str | None = None,
 ) -> Path:
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     run_dir = Path(runs_dir) / timestamp
@@ -475,6 +487,10 @@ def write_run(
             "groundedness_threshold": groundedness_threshold,
             "latency_threshold_ms": latency_threshold_ms,
             "model": model,
+            "search_mode": search_mode,
+            "rrf_k": rrf_k,
+            "use_reranker": use_reranker,
+            "category_filter": category_filter,
             "total_ms_definition": "retrieval_ms + generation_ms",
         },
         **summarize(rows, diagnostics),
@@ -518,16 +534,25 @@ def run_evaluation(
     groundedness_threshold: float = DEFAULT_GROUNDEDNESS_THRESHOLD,
     latency_threshold_ms: float = DEFAULT_LATENCY_THRESHOLD_MS,
     model: str | None = None,
+    search_mode: str = "hybrid",
+    rrf_k: int = 60,
+    use_reranker: bool = False,
+    category_filter: str | None = None,
+    progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> Path:
     if not 0 <= groundedness_threshold <= 1:
         raise ValueError("groundedness_threshold must be between 0 and 1")
     if latency_threshold_ms <= 0:
         raise ValueError("latency_threshold_ms must be positive")
     rows = load_eval_set(eval_file)
+    if category_filter and category_filter != "All categories":
+        rows = [row for row in rows if row["category"] == category_filter]
+    if not rows:
+        raise ValueError("No evaluation questions match the selected category")
     retriever = HybridRetriever(index_dir=index_dir)
     generator = GroundedGenerator(model=model) if model else GroundedGenerator()
     diagnostics: list[dict[str, Any]] = []
-    for row in rows:
+    for row_index, row in enumerate(rows, start=1):
         diagnostics.append(
             evaluate_query(
                 row,
@@ -538,8 +563,13 @@ def run_evaluation(
                 candidate_k=candidate_k,
                 groundedness_threshold=groundedness_threshold,
                 latency_threshold_ms=latency_threshold_ms,
+                search_mode=search_mode,
+                rrf_k=rrf_k,
+                use_reranker=use_reranker,
             )
         )
+        if progress_callback is not None:
+            progress_callback(row_index, len(rows), row)
     return write_run(
         rows,
         diagnostics,
@@ -549,6 +579,10 @@ def run_evaluation(
         groundedness_threshold=groundedness_threshold,
         latency_threshold_ms=latency_threshold_ms,
         model=generator.model,
+        search_mode=search_mode,
+        rrf_k=rrf_k,
+        use_reranker=use_reranker,
+        category_filter=category_filter,
     )
 
 
@@ -572,6 +606,12 @@ def main() -> None:
         default=DEFAULT_LATENCY_THRESHOLD_MS,
     )
     parser.add_argument("--model")
+    parser.add_argument(
+        "--search-mode", choices=("hybrid", "bm25", "vector"), default="hybrid"
+    )
+    parser.add_argument("--rrf-k", type=int, default=60)
+    parser.add_argument("--use-reranker", action="store_true")
+    parser.add_argument("--category")
     args = parser.parse_args()
     run_dir = run_evaluation(
         eval_file=args.eval_file,
@@ -582,6 +622,10 @@ def main() -> None:
         groundedness_threshold=args.groundedness_threshold,
         latency_threshold_ms=args.latency_threshold_ms,
         model=args.model,
+        search_mode=args.search_mode,
+        rrf_k=args.rrf_k,
+        use_reranker=args.use_reranker,
+        category_filter=args.category,
     )
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     print(f"Evaluation outputs: {run_dir}")

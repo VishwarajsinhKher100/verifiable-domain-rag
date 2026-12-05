@@ -13,6 +13,16 @@ Install the project and its dependencies:
 uv sync
 ```
 
+## Streamlit operator console
+
+Start the operator and evaluation console with:
+
+```powershell
+uv run streamlit run app.py
+```
+
+The sidebar exposes retrieval mode, candidate depth, RRF constant, reranking, and final context size. The four views support grounded query inspection, parsed block/chunk review and pipeline rebuilds, evaluation runs with failure-log edits, and historical run comparisons. Evaluation progress is reported per query. Retrieved employee-record rows and common direct identifiers are redacted before context is sent to the configured LLM.
+
 ## Run ingestion
 
 Place `.pdf` and `.csv` source files in `data/raw_docs/`, then run:

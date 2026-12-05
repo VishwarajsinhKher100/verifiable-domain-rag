@@ -132,22 +132,38 @@ class HybridRetriever:
         top_m: int = 12,
         top_k: int = 5,
         use_reranker: bool = False,
+        search_mode: str = "hybrid",
     ) -> list[dict[str, Any]]:
-        bm25_hits = self.search_bm25(query, top_n=top_n)
-        dense_hits = self.search_dense(query, top_n=top_n)
-        fused = self.reciprocal_rank_fusion(
-            [bm25_hits, dense_hits],
-            rrf_k=rrf_k,
-            top_m=top_m,
-        )
+        if search_mode == "hybrid":
+            rankings = [
+                self.search_bm25(query, top_n=top_n),
+                self.search_dense(query, top_n=top_n),
+            ]
+            candidates = self.reciprocal_rank_fusion(
+                rankings,
+                rrf_k=rrf_k,
+                top_m=top_m,
+            )
+        elif search_mode == "bm25":
+            candidates = self.search_bm25(query, top_n=top_n)[:top_m]
+        elif search_mode == "vector":
+            candidates = self.search_dense(query, top_n=top_n)[:top_m]
+        else:
+            raise ValueError(
+                "search_mode must be 'hybrid', 'bm25', or 'vector'"
+            )
 
         if use_reranker:
-            return self.rerank(query, fused, top_k=top_k)
+            return self.rerank(query, candidates, top_k=top_k)
 
         results: list[dict[str, Any]] = []
-        for idx, rrf_score in fused[:top_k]:
+        for idx, score in candidates[:top_k]:
             item = dict(self.metadata[idx])
-            item["rrf_score"] = rrf_score
+            item["score"] = score
+            if search_mode == "hybrid":
+                item["rrf_score"] = score
+            else:
+                item["search_score"] = score
             results.append(item)
         return results
 

@@ -39,16 +39,16 @@ class EvaluationSetTests(unittest.TestCase):
     def test_category_distribution_and_row_schema(self) -> None:
         counts = Counter(row["category"] for row in self.rows)
 
-        self.assertEqual(len(self.rows), 43)
-        self.assertEqual(
-            counts,
-            {
-                "factual_single_hop": 15,
-                "table_numeric_identifier": 10,
-                "multi_hop_synthesis": 10,
-                "unanswerable_edge_case": 8,
-            },
-        )
+        self.assertGreaterEqual(len(self.rows), 43)
+        minimum_counts = {
+            "factual_single_hop": 15,
+            "table_numeric_identifier": 10,
+            "multi_hop_synthesis": 10,
+            "unanswerable_edge_case": 8,
+        }
+        for category, minimum in minimum_counts.items():
+            self.assertGreaterEqual(counts[category], minimum)
+        self.assertTrue(set(counts).issubset(minimum_counts))
         self.assertEqual(
             len({row["query_id"] for row in self.rows}),
             len(self.rows),

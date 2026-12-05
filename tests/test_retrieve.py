@@ -97,6 +97,57 @@ class HybridRetrieverTests(unittest.TestCase):
         self.assertEqual(policy_result["section_path"], "Benefits > Emergency Care")
 
     @patch("verifiable_domain_rag.retrieve.SentenceTransformer")
+    def test_retrieve_supports_bm25_and_vector_only_modes(
+        self,
+        sentence_transformer,
+    ) -> None:
+        sentence_transformer.return_value = _FakeEmbedder()
+        retriever = HybridRetriever(index_dir=self.index_dir)
+        expected_bm25_idx = retriever.search_bm25(
+            "deductible emergency care", top_n=2
+        )[0][0]
+        expected_vector_idx = retriever.search_dense(
+            "claims", top_n=2
+        )[0][0]
+
+        bm25_results = retriever.retrieve(
+            "deductible emergency care",
+            top_n=2,
+            top_m=2,
+            top_k=1,
+            search_mode="bm25",
+        )
+        vector_results = retriever.retrieve(
+            "claims",
+            top_n=2,
+            top_m=2,
+            top_k=1,
+            search_mode="vector",
+        )
+
+        self.assertEqual(
+            bm25_results[0]["chunk_id"],
+            retriever.metadata[expected_bm25_idx]["chunk_id"],
+        )
+        self.assertIn("search_score", bm25_results[0])
+        self.assertEqual(
+            vector_results[0]["chunk_id"],
+            retriever.metadata[expected_vector_idx]["chunk_id"],
+        )
+        self.assertIn("search_score", vector_results[0])
+
+    @patch("verifiable_domain_rag.retrieve.SentenceTransformer")
+    def test_retrieve_rejects_unknown_search_mode(
+        self,
+        sentence_transformer,
+    ) -> None:
+        sentence_transformer.return_value = _FakeEmbedder()
+        retriever = HybridRetriever(index_dir=self.index_dir)
+
+        with self.assertRaisesRegex(ValueError, "search_mode"):
+            retriever.retrieve("query", search_mode="semantic-only")
+
+    @patch("verifiable_domain_rag.retrieve.SentenceTransformer")
     def test_dense_search_ranks_by_embedding_similarity(
         self,
         sentence_transformer,

@@ -1,11 +1,14 @@
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from verifiable_domain_rag.eval import (
     _chunk_supports_query,
     _redact_sensitive_identifiers,
     evaluate_query,
+    run_evaluation,
     score_groundedness,
     summarize,
 )
@@ -163,6 +166,54 @@ class EvalMetricsTests(unittest.TestCase):
         self.assertEqual(summary["citation_accuracy"], 1.0)
         self.assertEqual(summary["latency_ms"]["total_p50"], 30.0)
         self.assertIsNone(summary["abstention_accuracy"])
+
+    @patch("verifiable_domain_rag.eval.write_run")
+    @patch("verifiable_domain_rag.eval.evaluate_query")
+    @patch("verifiable_domain_rag.eval.GroundedGenerator")
+    @patch("verifiable_domain_rag.eval.HybridRetriever")
+    @patch("verifiable_domain_rag.eval.load_eval_set")
+    def test_run_evaluation_filters_category_and_reports_progress(
+        self,
+        load_eval_set,
+        hybrid_retriever,
+        grounded_generator,
+        evaluate_query_mock,
+        write_run_mock,
+    ) -> None:
+        second = dict(
+            self.row,
+            query_id="Q2",
+            category="table_numeric_identifier",
+        )
+        load_eval_set.return_value = [self.row, second]
+        generator = grounded_generator.return_value
+        generator.model = "test-model"
+        generator.llm = object()
+        write_run_mock.return_value = Path("runs/test")
+        progress = []
+
+        result = run_evaluation(
+            "eval.jsonl",
+            "index",
+            "runs",
+            k=1,
+            candidate_k=2,
+            category_filter="table_numeric_identifier",
+            progress_callback=lambda current, total, row: progress.append(
+                (current, total, row["query_id"])
+            ),
+        )
+
+        self.assertEqual(result, Path("runs/test"))
+        self.assertEqual(progress, [(1, 1, "Q2")])
+        self.assertEqual(evaluate_query_mock.call_count, 1)
+        self.assertEqual(
+            evaluate_query_mock.call_args.args[0]["query_id"], "Q2"
+        )
+        self.assertEqual(
+            write_run_mock.call_args.kwargs["category_filter"],
+            "table_numeric_identifier",
+        )
 
 
 if __name__ == "__main__":
