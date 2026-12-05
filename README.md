@@ -96,6 +96,18 @@ for result in results:
 
 The retriever combines BM25 and dense search, then optionally reranks candidates with a cross-encoder by passing `use_reranker=True` to `retrieve`.
 
+## Evaluation set
+
+`data/eval_set.jsonl` contains 43 grounded evaluation questions: 15 single-hop factual lookups, 10 numeric or identifier lookups, 10 multi-hop synthesis questions, and 8 unanswerable edge cases. Each row includes the expected answer and source document/page references; answerable questions also include gold chunk IDs from the current parsed chunk index. Unanswerable questions intentionally have empty supporting references and gold IDs.
+
+Run retrieval and grounded-answer evaluation over the complete set:
+
+```powershell
+uv run python -m verifiable_domain_rag.eval
+```
+
+Each run writes `summary.json` and `failures.jsonl` to a unique UTC-timestamped directory under `runs/`. The summary contains aggregate and per-category recall@k, groundedness, abstention and citation accuracy, retrieval/generation/total latency percentiles, and per-query diagnostics. Per-query details include the top-k retrieved chunks and their ranks, answer, claim-level grounding judgments, citation checks, and latency. Groundedness is scored by an LLM judge against only the retrieved context. Email addresses and common credential/SSN formats are redacted from retrieved text before it is sent to the configured LLM; redaction counts are recorded per query. Defaults are top-5 answer context, top-20 retrieval candidates, a 0.7 groundedness floor, and a 10-second retrieval-plus-generation latency limit; override them with `--k`, `--candidate-k`, `--groundedness-threshold`, and `--latency-threshold-ms`.
+
 ## Project layout
 
 ```text
