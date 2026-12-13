@@ -86,7 +86,3 @@ Retrieval and corpus inspection can be used without an API key.
 | `data/index/` | BM25 and dense-vector index files |
 | `data/eval_set.jsonl` | Ground-truth evaluation questions |
 | `runs/<timestamp>/` | Evaluation summaries and per-query failure diagnostics |
-
-## License
-
-No license file is currently present. Until a license is added, the project has no explicitly granted open-source reuse terms.
