@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import random
 import re
 from pathlib import Path
 from typing import Any
@@ -238,7 +237,10 @@ def _blocks_for_page(
                             "section_heading": current_section,
                             "block_type": "table",
                             "text": "\n".join(
-                                [header_line, *body_lines[start : start + TABLE_SPLIT_ROWS]]
+                                [
+                                    header_line,
+                                    *body_lines[start : start + TABLE_SPLIT_ROWS],
+                                ]
                             ),
                         }
                     )
@@ -392,20 +394,11 @@ def convert_file_to_markdown(source_file: Path) -> str:
     return str(md_text)
 
 
-def extract_document(source_file: str | Path) -> list[Block]:
-    path = Path(source_file)
-    if not path.exists():
-        raise FileNotFoundError(path)
-
-    suffix = path.suffix.lower()
-    if suffix not in {".pdf", ".csv"}:
-        raise ValueError(f"Unsupported document type: {suffix}")
-
-    md_text = convert_file_to_markdown(path)
+def _extract_markdown_document(path: Path, md_text: str) -> list[Block]:
     if not md_text.strip():
         return []
 
-    if suffix == ".pdf":
+    if path.suffix.lower() == ".pdf":
         raw_pages = _PAGE_BREAK_RE.split(md_text.strip())
         cleaned_pages = _remove_repeating_page_margins(raw_pages)
     else:
@@ -419,6 +412,13 @@ def extract_document(source_file: str | Path) -> list[Block]:
         )
         blocks.extend(page_blocks)
     return blocks
+
+
+def extract_document(source_file: str | Path) -> list[Block]:
+    path = Path(source_file)
+    if not path.exists():
+        raise FileNotFoundError(path)
+    return _extract_markdown_document(path, convert_file_to_markdown(path))
 
 
 def ingest_documents(
@@ -438,20 +438,16 @@ def ingest_documents(
 
     blocks: list[Block] = []
     source_files = sorted(
-        (
-            path
-            for path in input_path.iterdir()
-            if path.is_file() and path.suffix.lower() in {".pdf", ".csv"}
-        ),
+        (path for path in input_path.iterdir() if path.is_file()),
         key=lambda path: path.name.lower(),
     )
     for source_file in source_files:
+        md_content = convert_file_to_markdown(source_file)
         if md_dir is not None:
-            md_content = convert_file_to_markdown(source_file)
             (md_dir / f"{_doc_id(source_file)}.md").write_text(
                 md_content, encoding="utf-8"
             )
-        blocks.extend(extract_document(source_file))
+        blocks.extend(_extract_markdown_document(source_file, md_content))
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as handle:
@@ -681,34 +677,11 @@ def chunk_blocks_file(
     return all_chunks
 
 
-def inspect_random_chunks(
-    chunks: list[Chunk],
-    sample_size: int = 12,
-    seed: int = 42,
-) -> None:
-    if not chunks:
-        print("No chunks generated.")
-        return
-
-    rng = random.Random(seed)
-    sample = rng.sample(chunks, min(sample_size, len(chunks)))
-    print(f"Total chunks: {len(chunks)} | Showing {len(sample)} random chunks:\n")
-    for idx, chunk in enumerate(sample, start=1):
-        tok = count_tokens(chunk["text"])
-        print(
-            f"[{idx}] {chunk['chunk_id']} | {chunk['source_file']} "
-            f"(p.{chunk['page_start']}–{chunk['page_end']}) | ~{tok} tokens"
-        )
-        print(f"    section_path: {chunk['section_path'] or '(root)'}")
-        preview = chunk["text"].replace("\n", " ")[:240]
-        print(f"    text: {preview}{'...' if len(chunk['text']) > 240 else ''}\n")
-
-
 def main(
     input_dir: str | Path = "data/raw_docs",
+    markdown_output_dir: str | Path | None = "data/markdown",
     blocks_output_file: str | Path = "data/parsed/blocks.jsonl",
     chunks_output_file: str | Path = "data/parsed/chunks.jsonl",
-    markdown_output_dir: str | Path | None = "data/parsed/markdown",
 ) -> list[Chunk]:
     blocks = ingest_documents(
         input_dir,
@@ -717,7 +690,7 @@ def main(
     )
     print(f"Ingested {len(blocks)} blocks")
     chunks = chunk_blocks_file(blocks_output_file, chunks_output_file)
-    inspect_random_chunks(chunks, sample_size=12)
+    print(f"Created {len(chunks)} chunks")
     return chunks
 
 

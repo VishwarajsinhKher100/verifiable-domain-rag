@@ -2,6 +2,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from verifiable_domain_rag.ingest import (
     MAX_ATOMIC_TABLE_ROWS,
@@ -12,7 +13,44 @@ from verifiable_domain_rag.ingest import (
     chunk_blocks_file,
     chunk_document_blocks,
     count_tokens,
+    convert_file_to_markdown,
+    ingest_documents,
 )
+
+
+class DocumentIngestionTests(unittest.TestCase):
+    def test_ingest_converts_and_reuses_markdown_for_other_file_types(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            input_dir = root / "raw_docs"
+            input_dir.mkdir()
+            source_file = input_dir / "notes.txt"
+            source_file.write_text(
+                "# Summary\nConverted text is reused.", encoding="utf-8"
+            )
+            markdown_dir = root / "markdown"
+
+            with patch(
+                "verifiable_domain_rag.ingest.convert_file_to_markdown",
+                wraps=convert_file_to_markdown,
+            ) as convert:
+                blocks = ingest_documents(
+                    input_dir,
+                    root / "blocks.jsonl",
+                    markdown_output_dir=markdown_dir,
+                )
+
+            convert.assert_called_once_with(source_file)
+            self.assertEqual(
+                (markdown_dir / "notes.md").read_text(encoding="utf-8"),
+                "# Summary\nConverted text is reused.",
+            )
+            self.assertEqual(
+                [block["block_type"] for block in blocks],
+                ["heading", "paragraph"],
+            )
+            self.assertEqual(blocks[-1]["text"], "Converted text is reused.")
+            self.assertEqual(blocks[0]["source_file"], "notes.txt")
 
 
 class TableBlockTests(unittest.TestCase):

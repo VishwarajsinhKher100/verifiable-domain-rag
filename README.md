@@ -33,7 +33,7 @@ uv run python -m verifiable_domain_rag.index
 uv run streamlit run app.py
 ```
 
-Ingestion reads supported `.pdf` and `.csv` files from `data/raw_docs/`, then writes `data/parsed/blocks.jsonl` and `data/parsed/chunks.jsonl`. Indexing writes to `data/index/`. Re-run ingestion and indexing after changing source documents. The embedding model may be downloaded the first time the index is built.
+Ingestion converts files in `data/raw_docs/` supported by MarkItDown to Markdown, saves the converted files under `data/parsed/markdown/`, then writes `data/parsed/blocks.jsonl` and `data/parsed/chunks.jsonl`. Indexing writes to `data/index/`. Re-run ingestion and indexing after changing source documents. The embedding model may be downloaded the first time the index is built.
 
 Open the **Local URL** printed by Streamlit (normally `http://localhost:8501`). The sidebar shows corpus and index status; use the four tabs to query, inspect, evaluate, and compare.
 
