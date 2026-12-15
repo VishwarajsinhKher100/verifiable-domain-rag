@@ -4,7 +4,7 @@ Verifiable Domain RAG helps domain experts and evaluators search PDF/CSV knowled
 
 ## Visual demo
 
-The Streamlit console has four views: **Ask & inspect**, **Corpus & chunks**, **Eval runner & failures**, and **Experiment comparison**. No screenshot is checked into this repository yet; start the app using the Quick Start below to explore it.
+[![Watch Project Demo](assets/verifiable_domain_rag.png)](https://drive.google.com/file/d/1dgEazalVrhCfKz6L5o3VzVZ-Fo1dx4vB/view?usp=sharing)
 
 ## Key features
 
