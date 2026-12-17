@@ -51,7 +51,10 @@ class EvalMetricsTests(unittest.TestCase):
         self.assertFalse(_chunk_supports_query(unrelated, self.row))
 
     def test_sensitive_identifiers_are_redacted_before_llm_calls(self) -> None:
-        chunk = dict(self.relevant, text="Contact jane@example.com, SSN 123-45-6789.")
+        chunk = dict(
+            self.relevant,
+            text="Contact jane@example.com, SSN 123-45-6789.",
+        )
 
         sanitized, count = _redact_sensitive_identifiers(chunk)
 
@@ -73,7 +76,11 @@ class EvalMetricsTests(unittest.TestCase):
             )
         )
 
-        result = score_groundedness("A week is required.", [self.relevant], judge)
+        result = score_groundedness(
+            "A week is required.",
+            [self.relevant],
+            judge,
+        )
 
         self.assertEqual(result["score"], 0.5)
         self.assertEqual(len(result["claims"]), 2)
@@ -111,9 +118,7 @@ class EvalMetricsTests(unittest.TestCase):
 
         self_chunk = self.relevant
         judge = _FakeLlm(
-            json.dumps(
-                {"claims": [{"claim": "Two days.", "supported": False}]}
-            )
+            json.dumps({"claims": [{"claim": "Two days.", "supported": False}]})
         )
         result = evaluate_query(
             self.row,
@@ -128,7 +133,8 @@ class EvalMetricsTests(unittest.TestCase):
 
         self.assertEqual(result["retrieval"]["supporting_rank"], 2)
         self.assertEqual(
-            result["failures"][0]["failure_type"], "rank_demotion"
+            result["failures"][0]["failure_type"],
+            "rank_demotion",
         )
         self.assertIn(
             "ungrounded_claim",
@@ -208,7 +214,8 @@ class EvalMetricsTests(unittest.TestCase):
         self.assertEqual(progress, [(1, 1, "Q2")])
         self.assertEqual(evaluate_query_mock.call_count, 1)
         self.assertEqual(
-            evaluate_query_mock.call_args.args[0]["query_id"], "Q2"
+            evaluate_query_mock.call_args.args[0]["query_id"],
+            "Q2",
         )
         self.assertEqual(
             write_run_mock.call_args.kwargs["category_filter"],

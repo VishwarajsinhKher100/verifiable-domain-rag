@@ -1,5 +1,5 @@
 {
-  "num_chunks": 679,
+  "num_chunks": 58,
   "embedding_model": "BAAI/bge-base-en-v1.5",
   "embedding_dim": 768,
   "source_chunks_file": "data/parsed/chunks.jsonl"

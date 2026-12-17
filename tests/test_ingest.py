@@ -26,7 +26,8 @@ class DocumentIngestionTests(unittest.TestCase):
             input_dir.mkdir()
             source_file = input_dir / "notes.txt"
             source_file.write_text(
-                "# Summary\nConverted text is reused.", encoding="utf-8"
+                "# Summary\nConverted text is reused.",
+                encoding="utf-8",
             )
             markdown_dir = root / "markdown"
 
@@ -85,8 +86,7 @@ class TableBlockTests(unittest.TestCase):
 
     def test_table_at_atomic_row_limit_stays_in_one_block(self) -> None:
         table_lines = ["Plan | Rate"] + [
-            f"Plan {index} | {index}%"
-            for index in range(1, MAX_ATOMIC_TABLE_ROWS)
+            f"Plan {index} | {index}%" for index in range(1, MAX_ATOMIC_TABLE_ROWS)
         ]
         blocks, _ = _blocks_for_page(
             Path("policy.pdf"),
@@ -97,13 +97,15 @@ class TableBlockTests(unittest.TestCase):
 
         self.assertEqual(len(blocks), 1)
         self.assertEqual(blocks[0]["block_type"], "table")
-        self.assertEqual(len(str(blocks[0]["text"]).splitlines()), MAX_ATOMIC_TABLE_ROWS)
+        self.assertEqual(
+            len(str(blocks[0]["text"]).splitlines()),
+            MAX_ATOMIC_TABLE_ROWS,
+        )
 
     def test_large_table_splits_into_bounded_blocks_with_header_repeated(self) -> None:
         header = "Plan | Rate"
         table_lines = [header] + [
-            f"Plan {index} | {index}%"
-            for index in range(1, MAX_ATOMIC_TABLE_ROWS + 1)
+            f"Plan {index} | {index}%" for index in range(1, MAX_ATOMIC_TABLE_ROWS + 1)
         ]
         blocks, _ = _blocks_for_page(
             Path("policy.pdf"),

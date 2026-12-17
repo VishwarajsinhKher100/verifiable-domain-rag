@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 
 from .retrieve import HybridRetriever
@@ -64,12 +64,16 @@ class GenerationOutput:
 def _format_page_label(chunk: dict[str, Any]) -> str:
     start = chunk.get("page_start")
     end = chunk.get("page_end")
+
     if start is not None and end is not None and int(start) != int(end):
         return f"{int(start)}-{int(end)}"
+
     if start is not None:
         return str(int(start))
+
     if end is not None:
         return str(int(end))
+
     return "unknown"
 
 
@@ -79,6 +83,7 @@ def format_context_blocks(chunks: list[dict[str, Any]]) -> str:
         return "[NO_RETRIEVED_CHUNKS]"
 
     blocks: list[str] = []
+
     for i, chunk in enumerate(chunks, start=1):
         chunk_id = str(chunk.get("chunk_id", f"unknown_{i}"))
         source_file = str(chunk.get("source_file", "unknown"))
@@ -92,6 +97,7 @@ def format_context_blocks(chunks: list[dict[str, Any]]) -> str:
             + (f" ({doc_id})" if doc_id else "")
             + f" | Page: {page_label} | Section: {section}]"
         )
+
         blocks.append(
             f"--- CONTEXT BLOCK {i} ---\n{header}\n{text}\n--- END BLOCK {i} ---"
         )
@@ -101,6 +107,7 @@ def format_context_blocks(chunks: list[dict[str, Any]]) -> str:
 
 def _looks_like_abstention(text: str) -> bool:
     lowered = text.lower()
+
     markers = (
         "corpus does not provide enough evidence",
         "not enough evidence",
@@ -109,7 +116,8 @@ def _looks_like_abstention(text: str) -> bool:
         "not mentioned in the provided",
         "do not contain enough information",
     )
-    return any(m in lowered for m in markers)
+
+    return any(marker in lowered for marker in markers)
 
 
 def verify_citations(
@@ -117,8 +125,11 @@ def verify_citations(
     retrieved_chunks: list[dict[str, Any]],
 ) -> VerificationResult:
     """Verify every [chunk_id, p. X] citation against retrieved chunk metadata."""
+
     chunk_map: dict[str, dict[str, Any]] = {
-        str(c["chunk_id"]): c for c in retrieved_chunks if c.get("chunk_id")
+        str(chunk["chunk_id"]): chunk
+        for chunk in retrieved_chunks
+        if chunk.get("chunk_id")
     }
 
     citations_found: list[dict[str, Any]] = []
@@ -155,7 +166,9 @@ def verify_citations(
 
         page_start = chunk.get("page_start")
         page_end = chunk.get("page_end")
+
         page_ok = True
+
         if page_start is not None and page_end is not None:
             page_ok = int(page_start) <= cited_page <= int(page_end)
         elif page_start is not None:
@@ -196,7 +209,10 @@ def verify_citations(
         issues.append(
             CitationIssue(
                 raw_tag="",
-                reason="Response made claims without any valid [chunk_id, p. X] citations and did not abstain.",
+                reason=(
+                    "Response made claims without any valid [chunk_id, p. X] "
+                    "citations and did not abstain."
+                ),
             )
         )
 
@@ -212,14 +228,18 @@ def verify_citations(
 def _extract_text_content(content: Any) -> str:
     if isinstance(content, str):
         return content
+
     if isinstance(content, list):
         parts: list[str] = []
+
         for item in content:
             if isinstance(item, str):
                 parts.append(item)
             elif isinstance(item, dict) and "text" in item:
                 parts.append(str(item["text"]))
+
         return "".join(parts)
+
     return str(content or "")
 
 
@@ -232,7 +252,10 @@ class GroundedGenerator:
     ) -> None:
         self.model = model
         self.temperature = temperature
-        self.llm = llm or ChatGroq(model=self.model, temperature=self.temperature)
+        self.llm = llm or ChatGroq(
+            model=self.model,
+            temperature=self.temperature,
+        )
 
     def generate(
         self,
@@ -240,7 +263,9 @@ class GroundedGenerator:
         retrieved_chunks: list[dict[str, Any]],
         max_retries_on_invalid_citations: int = 1,
     ) -> GenerationOutput:
+
         formatted_context = format_context_blocks(retrieved_chunks)
+
         prompt = (
             f"Retrieved Context:\n{formatted_context}\n\n"
             f"Question:\n{query}\n\n"
@@ -258,6 +283,7 @@ class GroundedGenerator:
                     HumanMessage(content=current_prompt),
                 ]
             )
+
             answer_text = _extract_text_content(ai_message.content).strip()
             verification = verify_citations(answer_text, retrieved_chunks)
 
@@ -265,14 +291,17 @@ class GroundedGenerator:
                 break
 
             issue_summary = "; ".join(
-                f"{iss.raw_tag or '[response]'}: {iss.reason}"
-                for iss in verification.issues
+                f"{issue.raw_tag or '[response]'}: {issue.reason}"
+                for issue in verification.issues
             )
+
             current_prompt = (
                 f"{prompt}\n\n"
-                f"Previous attempt ({attempt + 1}) failed citation verification: {issue_summary}. "
-                "Regenerate using ONLY the retrieved chunks above, with valid [chunk_id, p. X] "
-                "citations matching each chunk's exact ID and page range, or abstain if unsupported."
+                f"Previous attempt ({attempt + 1}) failed citation verification: "
+                f"{issue_summary}. "
+                "Regenerate using ONLY the retrieved chunks above, with valid "
+                "[chunk_id, p. X] citations matching each chunk's exact ID and "
+                "page range, or abstain if unsupported."
             )
 
         return GenerationOutput(
@@ -287,22 +316,35 @@ class GroundedGenerator:
 
 def main() -> None:
     query = "What is the deductible and out-of-network emergency coverage?"
+
     retriever = HybridRetriever(use_reranker=False)
+
     chunks = retriever.retrieve(
-        query, top_n=20, rrf_k=60, top_m=12, top_k=5, use_reranker=False
+        query,
+        top_n=20,
+        rrf_k=60,
+        top_m=12,
+        top_k=5,
+        use_reranker=False,
     )
 
     generator = GroundedGenerator()
-    result = generator.generate(query=query, retrieved_chunks=chunks)
+    result = generator.generate(
+        query=query,
+        retrieved_chunks=chunks,
+    )
 
     print(f"Model: {result.model}")
+
     print(
         f"Citations valid: {result.verification.is_valid} "
         f"(abstained={result.verification.abstained})"
     )
+
     if result.verification.issues:
         for issue in result.verification.issues:
             print(f"  [Issue] {issue.raw_tag} -> {issue.reason}")
+
     print("\nAnswer:\n" + result.answer)
 
 

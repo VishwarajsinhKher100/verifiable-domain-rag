@@ -3,7 +3,6 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 EVAL_PATH = ROOT / "data" / "eval_set.jsonl"
 CHUNKS_PATH = ROOT / "data" / "parsed" / "chunks.jsonl"
@@ -69,9 +68,7 @@ class EvaluationSetTests(unittest.TestCase):
                 self.assertTrue(
                     any(
                         page["source_file"] == chunk["source_file"]
-                        and chunk["page_start"]
-                        <= page["page_num"]
-                        <= chunk["page_end"]
+                        and chunk["page_start"] <= page["page_num"] <= chunk["page_end"]
                         for page in row["supporting_page"]
                     ),
                     row["query_id"],

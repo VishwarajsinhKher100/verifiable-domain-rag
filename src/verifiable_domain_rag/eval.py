@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain.messages import HumanMessage, SystemMessage
 
 from .generate import GroundedGenerator, _extract_text_content
 from .privacy import sanitize_chunk_for_llm
@@ -22,9 +22,11 @@ DEFAULT_K = 5
 DEFAULT_CANDIDATE_K = 20
 DEFAULT_GROUNDEDNESS_THRESHOLD = 0.7
 DEFAULT_LATENCY_THRESHOLD_MS = 10_000.0
+
 _CITATION_LIKE_RE = re.compile(
     r"\[[^\[\]]*(?:_c\d+|p(?:age)?\.?)[^\[\]]*\]", re.IGNORECASE
 )
+
 _ABSTENTION_MARKERS = (
     "corpus does not provide enough evidence",
     "not enough evidence",
@@ -37,19 +39,24 @@ _ABSTENTION_MARKERS = (
 
 def load_eval_set(path: str | Path) -> list[dict[str, Any]]:
     eval_path = Path(path)
+
     if not eval_path.is_file():
         raise FileNotFoundError(eval_path)
+
     rows: list[dict[str, Any]] = []
+
     with eval_path.open("r", encoding="utf-8") as handle:
         for line_num, line in enumerate(handle, start=1):
             if not line.strip():
                 continue
+
             try:
                 row = json.loads(line)
             except json.JSONDecodeError as error:
                 raise ValueError(
                     f"Invalid JSON in {eval_path} at line {line_num}: {error}"
                 ) from error
+
             required = {
                 "query_id",
                 "question",
@@ -60,20 +67,26 @@ def load_eval_set(path: str | Path) -> list[dict[str, Any]]:
                 "supporting_page",
                 "gold_chunk_ids",
             }
+
             missing = required.difference(row)
+
             if missing:
                 raise ValueError(
                     f"Missing fields in {eval_path} line {line_num}: "
                     f"{', '.join(sorted(missing))}"
                 )
+
             rows.append(row)
+
     if not rows:
         raise ValueError(f"No evaluation queries found in {eval_path}")
+
     return rows
 
 
 def _chunk_supports_query(
-    chunk: dict[str, Any], row: dict[str, Any]
+    chunk: dict[str, Any],
+    row: dict[str, Any],
 ) -> bool:
     if chunk.get("chunk_id") in row["gold_chunk_ids"]:
         return True
@@ -81,12 +94,14 @@ def _chunk_supports_query(
     source_file = chunk.get("source_file")
     page_start = int(chunk.get("page_start", 0))
     page_end = int(chunk.get("page_end", page_start))
+
     for support in row["supporting_page"]:
         if (
             support.get("source_file") == source_file
             and page_start <= int(support["page_num"]) <= page_end
         ):
             return True
+
     return False
 
 
@@ -119,6 +134,7 @@ def score_groundedness(
         }
         for chunk in chunks
     ]
+
     messages = [
         SystemMessage(
             content=(
@@ -138,23 +154,38 @@ def score_groundedness(
             )
         ),
     ]
+
     raw_result = _extract_text_content(judge_llm.invoke(messages).content).strip()
+
     if raw_result.startswith("```"):
-        raw_result = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_result).strip()
+        raw_result = re.sub(
+            r"^```(?:json)?\s*|\s*```$",
+            "",
+            raw_result,
+        ).strip()
+
     try:
         result = json.loads(raw_result)
     except json.JSONDecodeError as error:
-        raise ValueError(f"Groundedness judge returned invalid JSON: {raw_result}") from error
+        raise ValueError(
+            f"Groundedness judge returned invalid JSON: {raw_result}"
+        ) from error
+
     claims = result.get("claims")
+
     if not isinstance(claims, list):
         raise ValueError("Groundedness judge response must include a claims array")
-    if any(not isinstance(claim, dict) or not isinstance(claim.get("supported"), bool) for claim in claims):
-        raise ValueError("Each groundedness claim must have a boolean 'supported' field")
-    score = (
-        sum(claim["supported"] for claim in claims) / len(claims)
-        if claims
-        else 1.0
-    )
+
+    if any(
+        not isinstance(claim, dict) or not isinstance(claim.get("supported"), bool)
+        for claim in claims
+    ):
+        raise ValueError(
+            "Each groundedness claim must have a boolean 'supported' field"
+        )
+
+    score = sum(claim["supported"] for claim in claims) / len(claims) if claims else 1.0
+
     return {"score": score, "claims": claims}
 
 
@@ -164,9 +195,11 @@ def _citation_metrics(
     row: dict[str, Any],
 ) -> dict[str, Any]:
     citation_count = len(_CITATION_LIKE_RE.findall(answer))
+
     relevant_count = sum(
         _chunk_supports_query(citation, row) for citation in verified_citations
     )
+
     return {
         "citation_count": citation_count,
         "valid_relevant_count": relevant_count,
@@ -190,10 +223,12 @@ def evaluate_query(
     rrf_k: int = 60,
     use_reranker: bool = False,
 ) -> dict[str, Any]:
+
     if k < 1 or candidate_k < k:
         raise ValueError("Require candidate_k >= k >= 1")
 
     retrieval_started = time.perf_counter()
+
     candidates = retriever.retrieve(
         row["question"],
         top_n=max(candidate_k, 20),
@@ -202,6 +237,7 @@ def evaluate_query(
         top_k=candidate_k,
         search_mode=search_mode,
     )
+
     if use_reranker and candidates:
         candidate_scores = [
             (
@@ -210,46 +246,64 @@ def evaluate_query(
             )
             for chunk in candidates
         ]
+
         candidates = retriever.rerank(
-            row["question"], candidate_scores, top_k=candidate_k
+            row["question"],
+            candidate_scores,
+            top_k=candidate_k,
         )
+
     retrieval_ms = (time.perf_counter() - retrieval_started) * 1000
+
     retrieved = candidates[:k]
+
     llm_chunks: list[dict[str, Any]] = []
     redaction_count = 0
+
     for chunk in retrieved:
         sanitized, count = _redact_sensitive_identifiers(chunk)
         llm_chunks.append(sanitized)
         redaction_count += count
 
     generation_started = time.perf_counter()
-    generated = generator.generate(row["question"], llm_chunks)
+
+    generated = generator.generate(
+        row["question"],
+        llm_chunks,
+    )
+
     generation_ms = (time.perf_counter() - generation_started) * 1000
 
     grounding_started = time.perf_counter()
+
     groundedness = score_groundedness(
-        generated.answer, llm_chunks, judge_llm
+        generated.answer,
+        llm_chunks,
+        judge_llm,
     )
+
     groundedness_ms = (time.perf_counter() - grounding_started) * 1000
 
-    relevant_top_k = [
-        chunk for chunk in retrieved if _chunk_supports_query(chunk, row)
-    ]
+    relevant_top_k = [chunk for chunk in retrieved if _chunk_supports_query(chunk, row)]
+
     relevant_candidates = [
         chunk for chunk in candidates if _chunk_supports_query(chunk, row)
     ]
+
     citations = _citation_metrics(
         generated.answer,
         generated.verification.citations_found,
         row,
     )
+
     abstained = generated.verification.abstained
-    abstention_correct = (
-        abstained if not row["answerable"] else not abstained
-    )
+
+    abstention_correct = abstained if not row["answerable"] else not abstained
+
     total_ms = retrieval_ms + generation_ms
 
     failures: list[dict[str, str]] = []
+
     if row["answerable"] and not relevant_top_k:
         if relevant_candidates:
             failures.append(
@@ -271,12 +325,14 @@ def evaluate_query(
                     ),
                 }
             )
+
     if groundedness["score"] < groundedness_threshold:
         unsupported = [
             claim.get("claim", "")
             for claim in groundedness["claims"]
             if not claim["supported"]
         ]
+
         failures.append(
             {
                 "failure_type": "ungrounded_claim",
@@ -286,6 +342,7 @@ def evaluate_query(
                 ),
             }
         )
+
     if generated.verification.issues or (
         citations["citation_count"]
         and citations["valid_relevant_count"] != citations["citation_count"]
@@ -301,6 +358,7 @@ def evaluate_query(
                 ),
             }
         )
+
     if not abstention_correct:
         failures.append(
             {
@@ -312,6 +370,7 @@ def evaluate_query(
                 ),
             }
         )
+
     if total_ms > latency_threshold_ms:
         failures.append(
             {
@@ -335,7 +394,7 @@ def evaluate_query(
         "answer": generated.answer,
         "retrieval": {
             "k": k,
-            "recall_hit": bool(relevant_top_k) if row["answerable"] else None,
+            "recall_hit": (bool(relevant_top_k) if row["answerable"] else None),
             "supporting_rank": (
                 candidates.index(relevant_candidates[0]) + 1
                 if relevant_candidates
@@ -379,26 +438,40 @@ def evaluate_query(
         },
         "failures": failures,
     }
+
     return diagnostics
 
 
-def _rate(numerator: int | float, denominator: int) -> float | None:
+def _rate(
+    numerator: int | float,
+    denominator: int,
+) -> float | None:
     return numerator / denominator if denominator else None
 
 
-def summarize(rows: list[dict[str, Any]], diagnostics: list[dict[str, Any]]) -> dict[str, Any]:
-    def summarize_group(group: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(
+    rows: list[dict[str, Any]],
+    diagnostics: list[dict[str, Any]],
+) -> dict[str, Any]:
+
+    def summarize_group(
+        group: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+
         answerable = [item for item in group if item["answerable"]]
+
         unanswerable = [item for item in group if not item["answerable"]]
+
         all_citations = [item["citations"] for item in group]
+
         citation_count = sum(item["citation_count"] for item in all_citations)
-        valid_citations = sum(
-            item["valid_relevant_count"] for item in all_citations
-        )
+
+        valid_citations = sum(item["valid_relevant_count"] for item in all_citations)
+
         latencies = [item["latency_ms"] for item in group]
-        groundedness_scores = [
-            item["groundedness"]["score"] for item in group
-        ]
+
+        groundedness_scores = [item["groundedness"]["score"] for item in group]
+
         return {
             "query_count": len(group),
             "answerable_count": len(answerable),
@@ -408,48 +481,65 @@ def summarize(rows: list[dict[str, Any]], diagnostics: list[dict[str, Any]]) -> 
                 len(answerable),
             ),
             "groundedness_faithfulness": (
-                statistics.fmean(groundedness_scores)
-                if groundedness_scores
-                else None
+                statistics.fmean(groundedness_scores) if groundedness_scores else None
             ),
             "abstention_accuracy": _rate(
                 sum(item["abstention"]["correct"] for item in unanswerable),
                 len(unanswerable),
             ),
-            "citation_accuracy": _rate(valid_citations, citation_count),
+            "citation_accuracy": _rate(
+                valid_citations,
+                citation_count,
+            ),
             "citation_count": citation_count,
             "latency_ms": {
                 "retrieval_p50": _percentile(
-                    [item["retrieval_ms"] for item in latencies], 50
+                    [item["retrieval_ms"] for item in latencies],
+                    50,
                 ),
                 "retrieval_p95": _percentile(
-                    [item["retrieval_ms"] for item in latencies], 95
+                    [item["retrieval_ms"] for item in latencies],
+                    95,
                 ),
                 "generation_p50": _percentile(
-                    [item["generation_ms"] for item in latencies], 50
+                    [item["generation_ms"] for item in latencies],
+                    50,
                 ),
                 "generation_p95": _percentile(
-                    [item["generation_ms"] for item in latencies], 95
+                    [item["generation_ms"] for item in latencies],
+                    95,
                 ),
                 "total_p50": _percentile(
-                    [item["total_ms"] for item in latencies], 50
+                    [item["total_ms"] for item in latencies],
+                    50,
                 ),
                 "total_p95": _percentile(
-                    [item["total_ms"] for item in latencies], 95
+                    [item["total_ms"] for item in latencies],
+                    95,
                 ),
             },
             "failure_count": sum(bool(item["failures"]) for item in group),
         }
 
-    def _percentile(values: list[float], percentile: int) -> float | None:
+    def _percentile(
+        values: list[float],
+        percentile: int,
+    ) -> float | None:
         if not values:
             return None
-        return round(float(np.percentile(values, percentile)), 3)
+
+        return round(
+            float(np.percentile(values, percentile)),
+            3,
+        )
 
     diagnostics_by_id = {item["query_id"]: item for item in diagnostics}
+
     categories: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
     for row in rows:
         categories[row["category"]].append(diagnostics_by_id[row["query_id"]])
+
     return {
         "aggregate": summarize_group(diagnostics),
         "by_category": {
@@ -475,9 +565,12 @@ def write_run(
     use_reranker: bool = False,
     category_filter: str | None = None,
 ) -> Path:
+
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+
     run_dir = Path(runs_dir) / timestamp
     run_dir.mkdir(parents=True, exist_ok=False)
+
     summary = {
         "run_id": timestamp,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -495,14 +588,21 @@ def write_run(
         },
         **summarize(rows, diagnostics),
     }
+
     (run_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    with (run_dir / "failures.jsonl").open("w", encoding="utf-8") as handle:
+
+    with (run_dir / "failures.jsonl").open(
+        "w",
+        encoding="utf-8",
+    ) as handle:
+
         for item in diagnostics:
             if not item["failures"]:
                 continue
+
             handle.write(
                 json.dumps(
                     {
@@ -521,6 +621,7 @@ def write_run(
                 )
                 + "\n"
             )
+
     return run_dir
 
 
@@ -540,18 +641,27 @@ def run_evaluation(
     category_filter: str | None = None,
     progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> Path:
+
     if not 0 <= groundedness_threshold <= 1:
         raise ValueError("groundedness_threshold must be between 0 and 1")
+
     if latency_threshold_ms <= 0:
         raise ValueError("latency_threshold_ms must be positive")
+
     rows = load_eval_set(eval_file)
+
     if category_filter and category_filter != "All categories":
         rows = [row for row in rows if row["category"] == category_filter]
+
     if not rows:
         raise ValueError("No evaluation questions match the selected category")
+
     retriever = HybridRetriever(index_dir=index_dir)
+
     generator = GroundedGenerator(model=model) if model else GroundedGenerator()
+
     diagnostics: list[dict[str, Any]] = []
+
     for row_index, row in enumerate(rows, start=1):
         diagnostics.append(
             evaluate_query(
@@ -568,8 +678,14 @@ def run_evaluation(
                 use_reranker=use_reranker,
             )
         )
+
         if progress_callback is not None:
-            progress_callback(row_index, len(rows), row)
+            progress_callback(
+                row_index,
+                len(rows),
+                row,
+            )
+
     return write_run(
         rows,
         diagnostics,
@@ -588,31 +704,73 @@ def run_evaluation(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run retrieval, grounded generation, and evaluation over JSONL."
+        description=(
+            "Run retrieval, grounded generation, and evaluation " "over JSONL."
+        )
     )
-    parser.add_argument("--eval-file", default="data/eval_set.jsonl")
-    parser.add_argument("--index-dir", default="data/index")
-    parser.add_argument("--runs-dir", default="runs")
-    parser.add_argument("--k", type=int, default=DEFAULT_K)
-    parser.add_argument("--candidate-k", type=int, default=DEFAULT_CANDIDATE_K)
+
+    parser.add_argument(
+        "--eval-file",
+        default="data/eval_set.jsonl",
+    )
+
+    parser.add_argument(
+        "--index-dir",
+        default="data/index",
+    )
+
+    parser.add_argument(
+        "--runs-dir",
+        default="runs",
+    )
+
+    parser.add_argument(
+        "--k",
+        type=int,
+        default=DEFAULT_K,
+    )
+
+    parser.add_argument(
+        "--candidate-k",
+        type=int,
+        default=DEFAULT_CANDIDATE_K,
+    )
+
     parser.add_argument(
         "--groundedness-threshold",
         type=float,
         default=DEFAULT_GROUNDEDNESS_THRESHOLD,
     )
+
     parser.add_argument(
         "--latency-threshold-ms",
         type=float,
         default=DEFAULT_LATENCY_THRESHOLD_MS,
     )
+
     parser.add_argument("--model")
+
     parser.add_argument(
-        "--search-mode", choices=("hybrid", "bm25", "vector"), default="hybrid"
+        "--search-mode",
+        choices=("hybrid", "bm25", "vector"),
+        default="hybrid",
     )
-    parser.add_argument("--rrf-k", type=int, default=60)
-    parser.add_argument("--use-reranker", action="store_true")
+
+    parser.add_argument(
+        "--rrf-k",
+        type=int,
+        default=60,
+    )
+
+    parser.add_argument(
+        "--use-reranker",
+        action="store_true",
+    )
+
     parser.add_argument("--category")
+
     args = parser.parse_args()
+
     run_dir = run_evaluation(
         eval_file=args.eval_file,
         index_dir=args.index_dir,
@@ -627,7 +785,9 @@ def main() -> None:
         use_reranker=args.use_reranker,
         category_filter=args.category,
     )
+
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+
     print(f"Evaluation outputs: {run_dir}")
     print(json.dumps(summary["aggregate"], indent=2))
 

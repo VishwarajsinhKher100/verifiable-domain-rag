@@ -13,6 +13,7 @@ from sentence_transformers import SentenceTransformer
 Chunk = dict[str, Any]
 
 DEFAULT_EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
+
 _TOKEN_RE = re.compile(
     r"[a-z0-9]+(?:[./_-][a-z0-9]+)*|\$[0-9]+(?:[.,][0-9]+)*%?|[0-9]+(?:[.,][0-9]+)*%?"
 )
@@ -20,38 +21,51 @@ _TOKEN_RE = re.compile(
 
 def tokenize_for_bm25(text: str, section_path: str = "") -> list[str]:
     """Lowercase and normalize punctuation while keeping codes, numbers, and amounts intact."""
+
     # Give section titles extra lexical weight by repeating them
     combined = f"{section_path} {section_path} {text}".lower()
+
     tokens: list[str] = []
+
     for match in _TOKEN_RE.findall(combined):
         cleaned = match.strip("._-/")
+
         if cleaned:
             tokens.append(cleaned)
+
     return tokens
 
 
 def format_embedding_input(chunk: Chunk) -> str:
     """Prepend doc_id and section_path so lineage context is preserved in dense space."""
+
     doc_id = str(chunk.get("doc_id", "")).strip()
     section_path = str(chunk.get("section_path", "")).strip()
     text = str(chunk.get("text", "")).strip()
+
     prefix_parts = [part for part in (doc_id, section_path) if part]
+
     if not prefix_parts:
         return text
+
     return f"[{' | '.join(prefix_parts)}]\n{text}"
 
 
 def load_chunks(chunks_file: str | Path) -> list[Chunk]:
     path = Path(chunks_file)
+
     if not path.exists():
         raise FileNotFoundError(path)
 
     chunks: list[Chunk] = []
+
     with path.open("r", encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
+
             if line:
                 chunks.append(json.loads(line))
+
     return chunks
 
 
@@ -61,7 +75,9 @@ def build_index(
     embedding_model_name: str = DEFAULT_EMBEDDING_MODEL,
     batch_size: int = 32,
 ) -> dict[str, Any]:
+
     chunks = load_chunks(chunks_file)
+
     out_dir = Path(index_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -73,6 +89,7 @@ def build_index(
         )
         for chunk in chunks
     ]
+
     bm25 = BM25Okapi(tokenized_corpus) if tokenized_corpus else None
 
     with (out_dir / "bm25.pkl").open("wb") as handle:
@@ -87,16 +104,26 @@ def build_index(
     # 2. Dense vector index with contextualized input
     if chunks:
         embedder = SentenceTransformer(embedding_model_name)
+
         embedding_texts = [format_embedding_input(chunk) for chunk in chunks]
-        embeddings = embedder.encode(
+
+        embeddings = embedder.encode_document(
             embedding_texts,
             batch_size=batch_size,
             show_progress_bar=False,
             normalize_embeddings=True,
         )
-        embeddings_arr = np.asarray(embeddings, dtype=np.float32)
+
+        embeddings_arr = np.asarray(
+            embeddings,
+            dtype=np.float32,
+        )
+
     else:
-        embeddings_arr = np.zeros((0, 0), dtype=np.float32)
+        embeddings_arr = np.zeros(
+            (0, 0),
+            dtype=np.float32,
+        )
 
     np.save(out_dir / "embeddings.npy", embeddings_arr)
 
@@ -113,7 +140,12 @@ def build_index(
         }
         for i, chunk in enumerate(chunks)
     ]
-    with (out_dir / "metadata.jsonl").open("w", encoding="utf-8") as handle:
+
+    with (out_dir / "metadata.jsonl").open(
+        "w",
+        encoding="utf-8",
+    ) as handle:
+
         for row in metadata:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -127,17 +159,22 @@ def build_index(
         ),
         "source_chunks_file": str(chunks_file),
     }
+
     (out_dir / "manifest.json").write_text(
-        json.dumps(manifest, indent=2), encoding="utf-8"
+        json.dumps(manifest, indent=2),
+        encoding="utf-8",
     )
+
     return manifest
 
 
 def main() -> None:
     manifest = build_index()
+
     print(
         f"Indexed {manifest['num_chunks']} chunks "
-        f"(dim={manifest['embedding_dim']}, model={manifest['embedding_model']})"
+        f"(dim={manifest['embedding_dim']}, "
+        f"model={manifest['embedding_model']})"
     )
 
 

@@ -387,7 +387,7 @@ def _parse_markdown_to_blocks(
 
 def convert_file_to_markdown(source_file: Path) -> str:
     """Convert a local file (.pdf, .csv, etc.) into Markdown using MarkItDown."""
-    result = _MARKITDOWN.convert_local(str(source_file))
+    result = _MARKITDOWN.convert(str(source_file))
     md_text = getattr(result, "markdown", None)
     if md_text is None:
         md_text = getattr(result, "text_content", "") or ""

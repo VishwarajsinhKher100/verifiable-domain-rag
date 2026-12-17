@@ -9,16 +9,22 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "docling>=2.156.0",
+    "groq>=1.7.0",
+    "langchain>=1.7.0",
     "langchain-groq>=1.2.1",
+    "langchain-text-splitters>=1.2.0",
     "markitdown[all]>=0.1.10",
     "numpy>=2.5.5",
+    "pandas>=3.1.2",
     "pymupdf>=2.2",
     "pymupdf4llm>=2.2",
     "pypdf>=5.0.0",
     "pytest>=9.2.0",
+    "python-dotenv>=1.2.4",
     "rank-bm25>=0.2.2",
     "sentence-transformers>=6.3.0",
     "streamlit>=1.57.0",
+    "tiktoken>=0.14.0",
 ]
 
 [project.scripts]

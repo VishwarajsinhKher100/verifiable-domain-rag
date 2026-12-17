@@ -16,6 +16,9 @@ class _FakeEmbedder:
     def encode(self, texts, **kwargs):
         return np.array([[0.0, 1.0]], dtype=np.float32)
 
+    def encode_query(self, texts, **kwargs):
+        return np.array([[0.0, 1.0]], dtype=np.float32)
+
 
 class _FakeReranker:
     def predict(self, pairs, **kwargs):
@@ -49,8 +52,7 @@ class HybridRetrieverTests(unittest.TestCase):
             },
         ]
         tokenized_corpus = [
-            tokenize_for_bm25(item["text"], item["section_path"])
-            for item in metadata
+            tokenize_for_bm25(item["text"], item["section_path"]) for item in metadata
         ]
         with (self.index_dir / "bm25.pkl").open("wb") as handle:
             pickle.dump({"bm25": BM25Okapi(tokenized_corpus)}, handle)
@@ -58,7 +60,10 @@ class HybridRetrieverTests(unittest.TestCase):
             self.index_dir / "embeddings.npy",
             np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32),
         )
-        with (self.index_dir / "metadata.jsonl").open("w", encoding="utf-8") as handle:
+        with (self.index_dir / "metadata.jsonl").open(
+            "w",
+            encoding="utf-8",
+        ) as handle:
             for item in metadata:
                 handle.write(json.dumps(item) + "\n")
         (self.index_dir / "manifest.json").write_text(
@@ -94,7 +99,10 @@ class HybridRetrieverTests(unittest.TestCase):
         )
         self.assertIn("rrf_score", policy_result)
         self.assertEqual(policy_result["page_start"], 1)
-        self.assertEqual(policy_result["section_path"], "Benefits > Emergency Care")
+        self.assertEqual(
+            policy_result["section_path"],
+            "Benefits > Emergency Care",
+        )
 
     @patch("verifiable_domain_rag.retrieve.SentenceTransformer")
     def test_retrieve_supports_bm25_and_vector_only_modes(
@@ -104,11 +112,15 @@ class HybridRetrieverTests(unittest.TestCase):
         sentence_transformer.return_value = _FakeEmbedder()
         retriever = HybridRetriever(index_dir=self.index_dir)
         expected_bm25_idx = retriever.search_bm25(
-            "deductible emergency care", top_n=2
+            "deductible emergency care",
+            top_n=2,
         )[0][0]
         expected_vector_idx = retriever.search_dense(
-            "claims", top_n=2
-        )[0][0]
+            "claims",
+            top_n=2,
+        )[
+            0
+        ][0]
 
         bm25_results = retriever.retrieve(
             "deductible emergency care",
@@ -170,7 +182,11 @@ class HybridRetrieverTests(unittest.TestCase):
         cross_encoder.return_value = _FakeReranker()
         retriever = HybridRetriever(index_dir=self.index_dir)
 
-        results = retriever.rerank("query", [(0, 0.8), (1, 0.7)], top_k=2)
+        results = retriever.rerank(
+            "query",
+            [(0, 0.8), (1, 0.7)],
+            top_k=2,
+        )
 
         self.assertEqual(
             [result["chunk_id"] for result in results],

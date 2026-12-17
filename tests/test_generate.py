@@ -123,7 +123,10 @@ class GroundedGeneratorTests(unittest.TestCase):
 
         self.assertTrue(result.verification.is_valid)
         self.assertEqual(len(llm.prompts), 2)
-        self.assertIn("failed citation verification", llm.prompts[1][1].content)
+        self.assertIn(
+            "failed citation verification",
+            llm.prompts[1][1].content,
+        )
         self.assertEqual(result.answer, corrected_answer)
         self.assertEqual(result.model, "test-model")
         self.assertEqual(result.retrieved_chunks, chunks)

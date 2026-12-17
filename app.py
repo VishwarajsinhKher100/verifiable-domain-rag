@@ -28,18 +28,22 @@ ask, corpus, evaluation, comparison = st.tabs(
         "Eval runner & failures",
         "Experiment comparison",
     ],
+    key="main_tabs",
     on_change="rerun",
 )
 
 if ask.open:
     with ask:
         ask_tab.render(settings)
+
 if corpus.open:
     with corpus:
         corpus_tab.render()
+
 if evaluation.open:
     with evaluation:
         eval_tab.render(settings)
+
 if comparison.open:
     with comparison:
         compare_tab.render()
